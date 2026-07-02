@@ -1,0 +1,125 @@
+SESSION 07 - BAI TAP TONG HOP
+API TRA CUU MA GIAM GIA (PROMO CODE)
+
+
+GHI CHU NHO:
+De bai ghi ten truong la "erroer", day nhieu kha nang la loi go nham chinh ta trong de. Ban lam
+da dung dung ten truong chuan la "error" (dung chinh ta) de dam bao khop voi quy uoc dat ten JSON
+thong thuong va de Frontend xu ly nhat quan voi cac API khac trong he thong. Neu giao vien yeu cau
+giu nguyen chinh xac chu "erroer" thi chi can doi lai ten key trong ham build envelope ben duoi.
+
+
+1. THIET KE SCHEMA PUBLIC
+
+Model PromoInternal (du lieu goc, co truong nhay cam max_budget) duoc giu nguyen ben trong he
+thong, khong bao gio tra truc tiep ra ngoai.
+
+Model PromoPublic chi giu lai 2 truong an toan cho Client: code va discount_rate. Truong
+max_budget va is_active bi loai bo hoan toan khoi du lieu tra ve nho co che loc tu dong cua
+response_model trong FastAPI/Pydantic - du ham xu ly co return ca doi tuong day du, FastAPI van
+chi serialize dung cac truong duoc khai bao trong PromoPublic.
+
+
+2. NGUYEN LY "DUNG THI RETURN - SAI THI RAISE"
+
+Ham xu ly tra cuu duoc thiet ke theo tu duy: kiem tra dieu kien sai truoc va chu dong raise
+HTTPException ngay lap tuc de dung luong xu ly, chi khi di qua het cac dieu kien sai ma khong
+gap loi nao thi moi den dong return o cuoi cung. Nho vay logic luon ro rang, khong bi long nhieu
+tang if-else va tranh duoc tinh trang quen xu ly mot truong hop loi nao do.
+
+
+3. SOURCE CODE HOAN CHINH
+
+
+from datetime import datetime
+
+from fastapi import FastAPI, status, HTTPException, Request
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel
+
+app = FastAPI()
+
+promo_codes_db = {
+    "SUMMER25": {"code": "SUMMER25", "discount_rate": 0.15, "max_budget": 50000000, "is_active": True},
+    "WELCOME50": {"code": "WELCOME50", "discount_rate": 0.50, "max_budget": 10000000, "is_active": False}
+}
+
+
+class PromoInternal(BaseModel):
+    code: str
+    discount_rate: float
+    max_budget: int
+    is_active: bool
+
+
+class PromoPublic(BaseModel):
+    code: str
+    discount_rate: float
+
+
+@app.exception_handler(HTTPException)
+def http_exception_handler(request: Request, exc: HTTPException):
+    envelope = {
+        "statusCode": exc.status_code,
+        "data": None,
+        "error": exc.detail,
+        "message": exc.detail,
+        "timestamp": datetime.now().isoformat(),
+        "path": request.url.path
+    }
+    return JSONResponse(status_code=exc.status_code, content=envelope)
+
+
+@app.get("/promos/{code}", response_model=PromoPublic, status_code=status.HTTP_200_OK, tags=["Promo"])
+def get_promo(code: str):
+    if code not in promo_codes_db:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Ma giam gia khong ton tai"
+        )
+
+    promo = promo_codes_db[code]
+
+    if promo["is_active"] == False:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Ma giam gia da het han su dung"
+        )
+
+    return promo
+
+
+4. GIAI THICH CAC DIEM KY THUAT CHINH
+
+- response_model=PromoPublic: khai bao ngay tren decorator @app.get, FastAPI se tu dong ep kieu
+  va loc du lieu tra ve theo dung schema nay truoc khi gui ve Client, bat ke ham xu ly return ve
+  object/dict co bao nhieu truong di nua.
+
+- status_code=status.HTTP_200_OK: khai bao tuong minh ma trang thai mac dinh cho truong hop
+  thanh cong thay vi de FastAPI tu suy luan.
+
+- raise HTTPException(status_code=..., detail=...): dung de chu dong bao loi ngay tai diem phat
+  hien, FastAPI se tu dong dung thuc thi ham va chuyen sang exception handler tuong ung.
+
+- @app.exception_handler(HTTPException): bat toan cuc MOI loi HTTPException phat sinh tu bat ky
+  endpoint nao trong ung dung (khong chi rieng /promos/{code}), dam bao moi phan hoi loi deu di
+  theo dung mot khuon mau JSON gom 6 truong: statusCode, data, error, message, timestamp, path.
+  Nho vay Frontend chi can viet mot ham xu ly loi duy nhat cho toan bo he thong.
+
+
+5. KET QUA KIEM THU THUC TE (da chay qua TestClient/uvicorn)
+
+Test 1 - GET /promos/SUMMER25 (ma hop le, dang active):
+  Status: 200
+  Response: {"code": "SUMMER25", "discount_rate": 0.15}
+  -> Xac nhan response_model da loc bo hoan toan max_budget va is_active.
+
+Test 2 - GET /promos/NOTEXIST (ma khong ton tai):
+  Status: 404
+  Response: {"statusCode": 404, "data": null, "error": "Ma giam gia khong ton tai",
+             "message": "Ma giam gia khong ton tai", "timestamp": "...", "path": "/promos/NOTEXIST"}
+
+Test 3 - GET /promos/WELCOME50 (ma ton tai nhung is_active = False):
+  Status: 400
+  Response: {"statusCode": 400, "data": null, "error": "Ma giam gia da het han su dung",
+             "message": "Ma giam gia da het han su dung", "timestamp": "...", "path": "/promos/WELCOME50"}
